@@ -31,7 +31,7 @@
 
     // noinspection JSUnusedGlobalSymbols
     $.bsLayer = {
-        version: '1.0.6',
+        version: '1.0.7',
         onDebug($message, ...params) {
             if ($.bsLayer.config.debug) {
                 console.log('[debug][bsLayer]: ', $message, ...params);
@@ -269,6 +269,13 @@
         const newSettings = $.extend(true, {}, settings, options || {});
 
         setSettings($layerBtn, newSettings);
+        if (newSettings.width !== settings.width) {
+            const $layer = getLayerByButton($layerBtn);
+            if ($layer.length) {
+                $layer.data('preferredWidth', newSettings.width);
+                updateLayersWidth();
+            }
+        }
     }
     function refresh($layerBtn, options = {}) {
         const $layer = $(getLayerByButton($layerBtn));
@@ -395,47 +402,6 @@
             return;
         }
         close($layer);
-    }
-
-    /**
-     * Determines and returns the appropriate width for the current layer based on various conditions such as window size,
-     * open layers count, and previously configured layer settings.
-     *
-     * @param {jQuery} $btnLayer - A jQuery object representing the layer button for which the width is being calculated.
-     * @return {number} The calculated width for the current layer in pixels.
-     */
-    function getCurrentWidth($btnLayer) {
-        // console.log('getCurrentWidth', 'getSetting');
-        const settings = getSettings($btnLayer);
-        const config = $.bsLayer.getConfig();
-        const openLayerIds = $.bsLayer.vars.openLayers; // Array of IDs (strings)
-        const countOpenLayers = openLayerIds.length;
-        const winWidth = $(window).width();
-
-        // Bootstrap sm breakpoint: 576px
-        if (winWidth < config.fullWidthBreakpoint) {
-            return winWidth;
-        }
-
-        if (settings.width) {
-            return settings.width;
-        }
-
-        // First menu: 80% of window width
-        if (countOpenLayers === 1) {
-            return Math.round(winWidth * config.firstLayerWithInPercent);
-        }
-
-        // Find the previous layer by its ID and use its width
-        let prevWidth = Math.round(winWidth * 0.8);
-        if (countOpenLayers > 1) {
-            const prevLayerId = openLayerIds[countOpenLayers - 2];
-            const $prevLayer = $(getLayerById(prevLayerId));
-            if ($prevLayer.length && $prevLayer.width()) {
-                prevWidth = $prevLayer.width();
-            }
-        }
-        return Math.max(prevWidth - config.distanceBetweenLayers, 576);
     }
 
     /**
@@ -706,19 +672,14 @@
 
             // $.bsLayer.vars.openLayers.push(layerId);
 
-            const width = getCurrentWidth($btnLayer);
             const zIndex = getCurrentZIndex();
-            const windowWidth = window.innerWidth;
-            const animationDuration = Math.round($.bsLayer.config.animationDuration * (width / windowWidth));
             const layerBackdrop = typeof settings.backdrop === 'boolean' ? (settings.backdrop ? 'true' : 'false') : 'static';
             const backgroundClasses = settings.bgStyle.classes || '';
 
             const layerCssDefault = {
-                width: width + 'px',
-                right: '-' + width + 'px',
+                maxWidth: '100vw',
                 zIndex: zIndex,
-                transition: 'right ' + animationDuration + 'ms ease-in-out',
-                display: 'block',
+                display: 'block'
             };
 
             const css = $.extend({}, layerCssDefault, settings.bgStyle.css);
@@ -730,7 +691,12 @@
                 id: layerId,
                 html: getTemplate(settings),
                 css: css
-            }).appendTo(config.parent);
+            }).data('preferredWidth', settings.width).appendTo(config.parent);
+
+            updateLayersWidth();
+            const width = $layer[0].getBoundingClientRect().width;
+            const animationDuration = Math.round(config.animationDuration * (width / window.innerWidth));
+            $layer.css({right: -width, transition: `right ${animationDuration}ms ease-in-out`});
 
             $.bsLayer.onDebug('Layer created:', $layer);
 
@@ -790,7 +756,6 @@
                 $layer.css('transition', 'none');
                 $layer.removeClass('sliding');
                 $layer.addClass('show');
-                updateLayersWidth();
             }, animationDuration);
 
         } catch (err) {
@@ -841,6 +806,7 @@
 
                     // Remove the layer from the open stacks
                     $.bsLayer.vars.openLayers = $.bsLayer.vars.openLayers.filter(id => id !== layerId);
+                    updateLayersWidth();
                     triggerEvent(btn, 'hidden');
                     $.bsLayer.setAnimated(false); // Animation completed
                 });
@@ -969,67 +935,29 @@
         updateLayersWidth();
     }
 
-    /**
-     * Determines whether the content should be shown in full width based on the current window width
-     * and a predefined full-width breakpoint.
-     *
-     * @return {boolean} Returns true if the window width is less than the full-width breakpoint, otherwise false.
-     */
-    function showInFullWidth() {
-        const maxWidth = $.bsLayer.getConfig().fullWidthBreakpoint;
-        const winWidth = $(window).width();
-        return winWidth < maxWidth;
-    }
-
     function updateLayersWidth() {
-        $.bsLayer.onDebug('updateLayersWidth');
-        if (!$.bsLayer.vars.openLayers.length) {
-            $.bsLayer.onDebug('No layers open, skipping update.');
-            return;
-        }
         const config = $.bsLayer.getConfig();
-        const fullWidth = showInFullWidth();
-        const winWidth = $(window).width();
-        let startWidth = Math.round(winWidth * config.firstLayerWithInPercent);
-        let index = 0;
+        const viewportWidth = window.innerWidth;
+        const narrowViewport = viewportWidth < config.fullWidthBreakpoint;
+        let nextWidth = Math.round(viewportWidth * config.firstLayerWithInPercent);
 
         $.bsLayer.vars.openLayers.forEach(layerId => {
-            const $layer = $(getLayerById(layerId));
-            const $layerBtn = $(getButtonByLayer($layer));
-            const settings = getSettings($layerBtn);
-            const $layerMaxMinBtn = $layer.find('.btn-toggle-full-width');
-            const $layerMaxMinBtnIcon = $layerMaxMinBtn.find('i');
-            $layerMaxMinBtnIcon
+            const $layer = getLayerById(layerId);
+            if (!$layer.length) {
+                return;
+            }
+
+            const fullWidth = narrowViewport || $layer.is('[data-expanded]');
+            $layer.toggleClass('rounded-start-5', !fullWidth);
+            $layer.css('width', fullWidth ? viewportWidth : $layer.data('preferredWidth') || nextWidth);
+            $layer.find('.layer-header .btn-toggle-full-width').toggle(!narrowViewport).find('i')
                 .removeClass(config.icons.maximize)
-                .removeClass(config.icons.minimize);
+                .removeClass(config.icons.minimize)
+                .addClass(fullWidth ? config.icons.minimize : config.icons.maximize);
 
-            if ($layer.is('[data-expanded]')) {
-                $.bsLayer.onDebug('Layer is expanded, setting width to full.');
-                // Immer Fullscreen!
-                $layer.addClass('w-100').removeClass('rounded-start-5');
-                $layer.width(winWidth);
-                $layerMaxMinBtnIcon.addClass(config.icons.minimize);
-            } else if (!fullWidth) {
-                $.bsLayer.onDebug('Window width is less than full width breakpoint, setting width to full.');
-                $layer.removeClass('w-100');
-                $layer.addClass('rounded-start-5');
-                $layer.width(settings.width || startWidth);
-                $layerMaxMinBtnIcon.addClass(config.icons.maximize);
-            } else {
-                $.bsLayer.onDebug('Window width is greater than full width breakpoint, setting width to auto.');
-                $layer.addClass('w-100').removeClass('rounded-start-5');
-                $layer.width(winWidth);
-                $layerMaxMinBtnIcon.addClass(config.icons.minimize);
-            }
-
-            if (fullWidth) {
-                $layerMaxMinBtn.hide();
-            } else {
-                $layerMaxMinBtn.show();
-            }
-
-            startWidth -= config.distanceBetweenLayers;
-            index++;
+            const currentWidth = $layer[0].getBoundingClientRect().width;
+            const minimumWidth = Math.min(320, currentWidth);
+            nextWidth = Math.max(minimumWidth, currentWidth - config.distanceBetweenLayers);
         });
     }
 

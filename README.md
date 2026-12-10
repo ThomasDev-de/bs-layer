@@ -135,6 +135,8 @@ These settings control properties such as title, width, styles, AJAX URL, refres
 event callbacks.  
 Any setting not explicitly defined will fall back to the global defaults.
 
+Below `fullWidthBreakpoint`, every layer fills the viewport. On larger viewports, the first layer defaults to `firstLayerWithInPercent` of the viewport. Each subsequent automatic width is based on the rendered width of the layer beneath it, reduced by `distanceBetweenLayers`. The reduction stops at 320 px or at the underlying layer's width when it is narrower. An explicit `width` overrides the automatic desktop width and becomes the basis for the next layer.
+
 See the table below for all available settings you can use per layer:
 
 | Option                | Type                         | Default / Example                          | Description                                                                                                                                                                                                                                                                                                                                  |
